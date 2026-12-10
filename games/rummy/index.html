@@ -251,6 +251,7 @@ html{background:#0c2a30}body{margin:0;min-height:100vh}
       <p class="sub">Send friends the invite link, or the code to type in. You need at least two players to deal. Keep this page open while you play: your browser is the game server.</p>
       <div class="codebig" id="lobbyCode"></div>
       <div class="row"><button class="btn" type="button" data-act="copy">Copy invite link</button><span class="msg" id="copyMsg"></span></div>
+      <div class="row" id="rummyBotControls"><button class="btn" type="button" data-act="add-bot">+ Bot</button><button class="btn" type="button" data-act="fill-bots">Fill to 6 with bots</button></div>
       <div class="plist" id="plist"></div>
       <div class="row" id="startRow"></div>
       <p class="msg" id="lobbyMsg" role="status"></p>
@@ -539,13 +540,13 @@ function msg(id,t,bad){const e=$(id);if(!e)return;e.textContent=t||'';e.classLis
 
 /* ================= host side ================= */
 function newState(code,name){
-  return{code,host:me,status:'lobby',mode:$('#rummyMode')?.value||'classic',round:0,order:[me],names:{[me]:name},out:[],scores:{[me]:0},hands:{},jokerUnlocked:{},stock:[],discard:[],cut:null,turn:null,phase:'draw',declarer:null,lastResult:null,event:''};
+  return{code,host:me,status:'lobby',mode:$('#rummyMode')?.value||'classic',round:0,order:[me],names:{[me]:name},bots:{},out:[],scores:{[me]:0},hands:{},jokerUnlocked:{},stock:[],discard:[],cut:null,turn:null,phase:'draw',declarer:null,lastResult:null,event:''};
 }
 function viewFor(pid){
   const counts={},online={};
-  S.order.forEach(u=>{counts[u]=(S.hands[u]||[]).length;online[u]=u===S.host||!!conns[u];});
+  S.order.forEach(u=>{counts[u]=(S.hands[u]||[]).length;online[u]=!!S.bots?.[u]||u===S.host||!!conns[u];});
   const unlocked=S.mode!=='hidden'||!!S.jokerUnlocked?.[pid];
-  return{code:S.code,host:S.host,status:S.status,mode:S.mode||'classic',round:S.round,order:S.order,names:S.names,out:S.out,scores:S.scores,turn:S.turn,phase:S.phase,cut:unlocked?S.cut:null,jokerLocked:!unlocked,
+  return{code:S.code,host:S.host,status:S.status,mode:S.mode||'classic',round:S.round,order:S.order,names:S.names,bots:S.bots||{},out:S.out,scores:S.scores,turn:S.turn,phase:S.phase,cut:unlocked?S.cut:null,jokerLocked:!unlocked,
     stockN:S.stock.length,discard:S.discard,declarer:S.declarer,lastResult:S.lastResult,event:S.event,counts,online,hand:S.hands[pid]||[]};
 }
 function handHasNaturalPure(ids){
@@ -562,6 +563,7 @@ function updateJokerUnlocks(){
   S.jokerUnlocked=S.jokerUnlocked||{};
   S.order.forEach(u=>{if(!S.jokerUnlocked[u]&&handHasNaturalPure(S.hands[u]))S.jokerUnlocked[u]=true});
 }
+let rummyBotTimer=null;
 function pushAll(){
   updateJokerUnlocks();
   store.set('mjr-host',JSON.stringify(S));
@@ -569,6 +571,45 @@ function pushAll(){
     if(u===S.host)onState(viewFor(u));
     else if(conns[u]&&conns[u].open)conns[u].send({t:'state',v:viewFor(u)});
   }
+  scheduleRummyBot();
+}
+function addRummyBot(){
+  if(!isHost||!S||S.status!=='lobby'||S.order.length>=6)return;
+  S.bots=S.bots||{};let n=Object.keys(S.bots).length+1,id='bot-rummy-'+Date.now()+'-'+n;
+  S.bots[id]=true;S.names[id]='Bot '+n;S.scores[id]=0;S.order.push(id);pushAll();
+}
+function fillRummyBots(){if(!isHost||!S||S.status!=='lobby')return;while(S.order.length<6)addRummyBot()}
+function scheduleRummyBot(){
+  clearTimeout(rummyBotTimer);
+  if(!isHost||!S||S.status!=='playing'||!S.bots?.[S.turn])return;
+  rummyBotTimer=setTimeout(playRummyBot,500);
+}
+function botCtx(){return makeCtx(C(S.cut))}
+function botBestAfterDiscard(hand){
+  const ctx=botCtx();let best=null;
+  for(const id of hand){
+    const left=hand.filter(x=>x!==id).map(C),r=scoreHand(left,ctx);
+    const cand={id,cost:r.points,valid:r.valid,groups:r.groups};
+    if(!best||cand.cost<best.cost||(cand.cost===best.cost&&points(C(id),ctx)>points(C(best.id),ctx)))best=cand;
+  }
+  return best;
+}
+function botShouldTakeDiscard(p){
+  if(!S.discard.length)return false;
+  const top=S.discard[S.discard.length-1],base=scoreHand((S.hands[p]||[]).map(C),botCtx()).points;
+  const trial=[...(S.hands[p]||[]),top],best=botBestAfterDiscard(trial);
+  return best&&best.cost<base;
+}
+function playRummyBot(){
+  if(!isHost||!S||S.status!=='playing'||!S.bots?.[S.turn])return;
+  const p=S.turn;
+  if(S.phase==='draw'){hDraw(p,botShouldTakeDiscard(p)?'discard':'stock');return}
+  const hand=S.hands[p]||[],best=botBestAfterDiscard(hand);if(!best)return;
+  if(best.valid&&best.groups&&best.groups.length){
+    const groups=best.groups.map(g=>g.map(c=>c.id));
+    hDeclare(p,{id:best.id,groups});if(S.status!=='playing'||S.turn!==p)return;
+  }
+  hDiscard(p,best.id);
 }
 function reply(pid,m){
   if(pid===S.host)onMsg(m);
@@ -610,7 +651,7 @@ function hostNext(){
 function hostRemove(u){
   confirmRemove=null;
   if(!isHost||u===S.host||S.out.includes(u))return;
-  S.out.push(u);S.hands[u]=[];
+  S.out.push(u);S.hands[u]=[];if(S.bots)delete S.bots[u];
   const left=activeS();
   S.event=`${S.names[u]} was removed from the table.`;
   if(conns[u]){try{conns[u].close();}catch(e){}delete conns[u];}
@@ -893,8 +934,9 @@ function renderLobby(){
   if(!g)return;
   $('#tot').textContent='Table '+g.code;
   $('#lobbyCode').textContent=g.code; $('#lobbyMsg').textContent=(g.mode==='hidden'?'Sequence Unlock · Joker is private until each player can form a pure sequence.':'Classic · Joker visible from the deal.');
-  $('#plist').innerHTML=g.order.map(u=>`<div class="pl"><span>${esc(nm(u))}${u===g.host?'<span class="tag">host</span>':''}${u===me?' <span class="odet">(you)</span>':''}</span><span class="odet">${g.online&&g.online[u]===false?'offline':''}</span></div>`).join('');
+  $('#plist').innerHTML=g.order.map(u=>`<div class="pl"><span>${esc(nm(u))}${u===g.host?'<span class="tag">host</span>':''}${g.bots?.[u]?'<span class="tag">bot</span>':''}${u===me?' <span class="odet">(you)</span>':''}</span><span class="odet">${g.online&&g.online[u]===false?'offline':''}</span></div>`).join('');
   const host=g.host===me;
+  $('#rummyBotControls').hidden=!host;$('#rummyBotControls').querySelectorAll('button').forEach(b=>b.disabled=g.order.length>=6);
   $('#startRow').innerHTML=host
     ?`<button class="btn primary" type="button" data-act="start" ${g.order.length>=2?'':'disabled'}>Deal the cards</button><span class="odet">${g.order.length} of 6 seats filled</span>`
     :'<span class="odet">Waiting for the host to deal.</span>';
@@ -1072,6 +1114,8 @@ document.addEventListener('click',e=>{
       try{navigator.clipboard.writeText(link).then(()=>msg('#copyMsg','Invite link copied'),fail);}catch(err){fail();}
     }
     else if(!g)return;
+    else if(a==='add-bot')addRummyBot();
+    else if(a==='fill-bots')fillRummyBots();
     else if(a==='start')hostStart();
     else if(a==='next')hostNext();
     else if(a==='remove'){confirmRemove=b.dataset.u;render();}
