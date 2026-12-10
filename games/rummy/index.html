@@ -203,6 +203,11 @@ html{background:#0c2a30}body{margin:0;min-height:100vh}
       <p class="sub">Start a table, send your friends the code, and play 13-card rummy together. Everyone opens this same page.</p>
       <label class="fl" for="nick">Your name at the table</label>
       <input id="nick" type="text" maxlength="16" autocomplete="off" placeholder="e.g. Asha">
+      <label class="fl" for="rummyMode">Game mode</label>
+      <select id="rummyMode" style="width:100%;margin-bottom:12px">
+        <option value="classic">Classic · Joker visible immediately</option>
+        <option value="hidden">Hidden Joker · unlock after a pure sequence</option>
+      </select>
       <div class="row">
         <button class="btn primary" type="button" data-act="create" id="bCreate" disabled>Start a new table</button>
       </div>
@@ -266,7 +271,7 @@ html{background:#0c2a30}body{margin:0;min-height:100vh}
   <div class="panel" role="dialog" aria-label="Rules">
     <h2>How this table plays</h2>
     <p>Two to six players. Each gets 13 cards. Two players use one 52-card deck, three or more use two decks. Every deck adds 2 printed jokers.</p>
-    <h3>Mirror jokers</h3>
+    <h3>Game modes</h3><ul><li><b>Classic:</b> the cut card and mirror jokers are visible immediately.</li><li><b>Hidden Joker:</b> the cut card is private and face-down for each player until that player's current hand can form a pure sequence. Once unlocked, it stays visible for that round.</li></ul><h3>Mirror jokers</h3>
     <ul>
       <li>One card is cut from the stock and set aside face up. Its rank picks the jokers.</li>
       <li>The jokers are the cards of that rank in the <b>opposite colour</b>. Cut a 7♥ and every 7♠ and 7♣ is a joker. The cut card itself is out of play.</li>
@@ -320,6 +325,7 @@ function shuffle(a){
   return a;
 }
 function makeCtx(cut){
+  if(!cut)return{rank:null,cutColor:null,isWildRank:()=>false,isWild:c=>c.joker};
   const cutColor=colorOf(cut.suit);
   const ctx={
     rank:cut.rank,cutColor,
@@ -510,15 +516,32 @@ function msg(id,t,bad){const e=$(id);if(!e)return;e.textContent=t||'';e.classLis
 
 /* ================= host side ================= */
 function newState(code,name){
-  return{code,host:me,status:'lobby',round:0,order:[me],names:{[me]:name},out:[],scores:{[me]:0},hands:{},stock:[],discard:[],cut:null,turn:null,phase:'draw',declarer:null,lastResult:null,event:''};
+  return{code,host:me,status:'lobby',mode:$('#rummyMode')?.value||'classic',round:0,order:[me],names:{[me]:name},out:[],scores:{[me]:0},hands:{},jokerUnlocked:{},stock:[],discard:[],cut:null,turn:null,phase:'draw',declarer:null,lastResult:null,event:''};
 }
 function viewFor(pid){
   const counts={},online={};
   S.order.forEach(u=>{counts[u]=(S.hands[u]||[]).length;online[u]=u===S.host||!!conns[u];});
-  return{code:S.code,host:S.host,status:S.status,round:S.round,order:S.order,names:S.names,out:S.out,scores:S.scores,turn:S.turn,phase:S.phase,cut:S.cut,
-    stockN:S.stock.length,discard:S.discard,declarer:S.declarer,lastResult:S.lastResult,event:S.event,counts,online,hand:S.hands[pid]||[]};
+  const unlocked=S.mode!=='hidden'||!!S.jokerUnlocked?.[pid];
+  return{code:S.code,host:S.host,status:S.status,mode:S.mode||'classic',round:S.round,order:S.order,names:S.names,out:S.out,scores:S.scores,turn:S.turn,phase:S.phase,cut:unlocked?S.cut:null,jokerLocked:!unlocked,
+    stockN:S.stock.length,discard:S.discard,declarer:S.declarer,lastResult:S.lastResult,event:unlocked?S.event:(S.mode==='hidden'?'The cut card is hidden. Make a pure sequence to reveal your mirror joker.':S.event),counts,online,hand:S.hands[pid]||[]};
+}
+function hasPureSequence(ids){
+  const cards=(ids||[]).map(C).filter(c=>!c.joker);
+  for(const suit of SUITS){
+    const ranks=new Set(cards.filter(c=>c.suit===suit).map(c=>c.rank));
+    const vals=[...ranks]; if(ranks.has(1))vals.push(14);
+    vals.sort((a,b)=>a-b); let run=1;
+    for(let i=1;i<vals.length;i++){run=vals[i]===vals[i-1]+1?run+1:1;if(run>=3)return true}
+  }
+  return false;
+}
+function refreshJokerUnlocks(){
+  if(!S||S.mode!=='hidden')return;
+  S.jokerUnlocked=S.jokerUnlocked||{};
+  S.order.forEach(u=>{if(!S.jokerUnlocked[u]&&hasPureSequence(S.hands[u]))S.jokerUnlocked[u]=true});
 }
 function pushAll(){
+  refreshJokerUnlocks();
   store.set('mjr-host',JSON.stringify(S));
   for(const u of S.order){
     if(u===S.host)onState(viewFor(u));
@@ -540,7 +563,7 @@ function dealRound(order,round){
   let cut=deck.pop();
   while(isJk(cut)){deck.unshift(cut);cut=deck.pop();}
   const first=deck.pop();
-  S.hands=hands;S.stock=deck;S.discard=[first];S.cut=cut;
+  S.hands=hands;S.stock=deck;S.discard=[first];S.cut=cut;S.jokerUnlocked={};
   S.turn=order[(round-1)%n];S.phase='draw';S.declarer=null;S.lastResult=null;S.status='playing';S.round=round;
   const c=C(cut),su=colorOf(c.suit)==='red'?['S','C']:['H','D'];
   S.event=`Round ${round}. The cut card is ${cardName(c)}, so ${su.map(s=>RANKS[c.rank]+GLYPH[s]).join(' and ')} are jokers, with the printed jokers.`;
@@ -734,7 +757,7 @@ function onState(v){
   clearTimeout(joinT);
   const prevRound=g?g.round:-1;
   g=v;
-  CTX=g.cut!=null?makeCtx(C(g.cut)):null;
+  CTX=g.cut!=null?makeCtx(C(g.cut)):makeCtx(null);
   note=note&&g.event===lastEvent?note:'';lastEvent=g.event;
   if(g.status==='lobby'){showView('lobby');renderLobby();return;}
   showView('table');
@@ -847,7 +870,7 @@ function face(c,o={}){
 function renderLobby(){
   if(!g)return;
   $('#tot').textContent='Table '+g.code;
-  $('#lobbyCode').textContent=g.code;
+  $('#lobbyCode').textContent=g.code; $('#lobbyMsg').textContent=(g.mode==='hidden'?'Hidden Joker · each player unlocks the cut card after forming a pure sequence.':'Classic · Joker visible from the deal.');
   $('#plist').innerHTML=g.order.map(u=>`<div class="pl"><span>${esc(nm(u))}${u===g.host?'<span class="tag">host</span>':''}${u===me?' <span class="odet">(you)</span>':''}</span><span class="odet">${g.online&&g.online[u]===false?'offline':''}</span></div>`).join('');
   const host=g.host===me;
   $('#startRow').innerHTML=host
@@ -875,11 +898,15 @@ function render(){
   $('#disc').innerHTML=topId!=null
     ?`<button class="pilebtn${canDraw?' live':''}" type="button" data-act="draw-discard" ${canDraw?'':'disabled'} aria-label="Take ${cardLabel(C(topId))} from the discard pile">${face(C(topId),{tag:'div'})}</button><div class="count">${g.discard.length} ${g.discard.length===1?'card':'cards'}</div>`
     :'<div class="slot"></div>';
-  const cut=C(g.cut),csuits=colorOf(cut.suit)==='red'?['S','C']:['H','D'];
-  $('#mirror').innerHTML=`
-    <div class="mcol" style="--cw:56px"><span class="lbl">Cut card</span>${face(cut,{tag:'div'})}</div>
-    <div class="mcol" style="--cw:44px"><span class="lbl">Jokers this round</span><div class="mj">${csuits.map(s=>face({id:-1,suit:s,rank:cut.rank,joker:false},{tag:'div'})).join('')}${face({id:-2,suit:null,rank:0,joker:true},{tag:'div'})}</div></div>
-    <div class="mnote">Opposite colour, same rank as the cut card, plus the printed jokers.</div>`;
+  if(g.jokerLocked){
+    $('#mirror').innerHTML='<div class="mcol" style="--cw:56px"><span class="lbl">Cut card</span><div class="card back"></div></div><div class="mnote"><b>Joker locked</b><br>Form a pure sequence of 3+ natural consecutive cards in one suit to reveal it.</div>';
+  }else{
+    const cut=C(g.cut),csuits=colorOf(cut.suit)==='red'?['S','C']:['H','D'];
+    $('#mirror').innerHTML=`
+      <div class="mcol" style="--cw:56px"><span class="lbl">Cut card</span>${face(cut,{tag:'div'})}</div>
+      <div class="mcol" style="--cw:44px"><span class="lbl">Jokers this round</span><div class="mj">${csuits.map(s=>face({id:-1,suit:s,rank:cut.rank,joker:false},{tag:'div'})).join('')}${face({id:-2,suit:null,rank:0,joker:true},{tag:'div'})}</div></div>
+      <div class="mnote">Opposite colour, same rank as the cut card, plus the printed jokers.</div>`;
+  }
 
   if(!ready()){
     $('#check').innerHTML='';
