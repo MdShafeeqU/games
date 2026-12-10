@@ -57,7 +57,14 @@ function botCanTake(p,t){
   const top=state.disc.at(-1);if(!top||isBlack3(top)||isWild(top))return false;
   const matching=p.hand.filter(c=>!isWild(c)&&c.r===top.r);
   const existing=t.melds.some(m=>rankOf(m)===top.r);
-  return state.frozen?matching.length>=2:(matching.length>=2||existing);
+  if(state.frozen&&matching.length<2)return false;
+  if(!state.frozen&&matching.length<2&&!existing)return false;
+  if(!t.open&&!existing){
+    const naturals=[top,...matching],wilds=p.hand.filter(isWild).slice(0,Math.min(3,Math.max(0,naturals.length-1)));
+    const best=[...naturals,...wilds];
+    if(botMeldScore(best)<minOpen(t.score))return false;
+  }
+  return true;
 }
 function botMeldScore(cards){return cards.reduce((s,c)=>s+pts(c),0)}
 function playBotTurn(){
