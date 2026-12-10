@@ -325,6 +325,7 @@ function shuffle(a){
   return a;
 }
 function makeCtx(cut){
+  if(!cut)return{rank:null,cutColor:null,isWildRank:()=>false,isWild:c=>c.joker};
   const cutColor=colorOf(cut.suit);
   const ctx={
     rank:cut.rank,cutColor,
