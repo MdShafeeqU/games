@@ -151,6 +151,27 @@ button.card.sel{transform:translateY(-12px);z-index:3;box-shadow:0 0 0 3px var(-
 .res .cards{display:flex;padding-top:4px}
 .res .group .cards .card+.card{margin-left:calc(var(--cw)*-.5)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* phone-first gameplay */
+@media (max-width:640px){
+  :root{--cw:50px}
+  .app{padding:10px 10px calc(86px + env(safe-area-inset-bottom,0px));gap:13px;overflow-x:hidden}
+  .top{align-items:flex-start}.top h1{font-size:21px}.score{font-size:11.5px}.topbtns{gap:5px}.topbtns .btn{padding:8px 10px;font-size:12px}
+  .entry{padding-top:2px}.entry .box{padding:17px 14px;border-radius:13px;gap:10px}.entry h2{font-size:22px}
+  .entry .row{display:grid;grid-template-columns:1fr}.entry .row .btn{width:100%}#codeIn{max-width:none!important}
+  .codebig{font-size:34px;letter-spacing:.15em;overflow-wrap:anywhere}.pl{padding:9px 10px}
+  .opps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.opp{min-width:0;padding:7px 8px}.oname{font-size:14px}.odet{font-size:10.5px}
+  .mid{display:grid;grid-template-columns:auto auto;gap:10px 16px;align-items:start}.mirror{grid-column:1/-1;width:100%;padding:9px 10px;gap:9px 12px;align-items:center}.mirror .mnote{max-width:none;flex:1 1 130px;font-size:11px}.mj{gap:4px}
+  .status{gap:2px}.prompt{font-size:17px}.event{font-size:12px;min-height:0}
+  .check{gap:5px}.chip{padding:4px 7px;font-size:10.5px}
+  .groups{gap:9px}.group{width:100%;padding:7px 7px 9px;overflow:hidden}.ghead{font-size:9.5px}.group .cards{overflow-x:auto;overflow-y:visible;padding:14px 2px 7px;scrollbar-width:none;-webkit-overflow-scrolling:touch}.group .cards::-webkit-scrollbar{display:none}
+  .group:not(.loose) .cards .card+.card{margin-left:-22px}.group.loose .cards{display:flex;flex-wrap:nowrap;gap:5px}
+  button.card{touch-action:manipulation}
+  .actions{position:fixed;left:0;right:0;bottom:0;z-index:12;display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:7px 8px calc(7px + env(safe-area-inset-bottom,0px));background:rgba(7,31,36,.96);border-top:1px solid var(--line);backdrop-filter:blur(12px)}
+  .actions .btn{padding:10px 5px;font-size:11px;white-space:nowrap}.actions .sp{display:none}
+  .overlay{align-items:flex-end;padding:10px 8px calc(8px + env(safe-area-inset-bottom,0px))}.panel{width:100%;max-height:88vh;border-radius:18px 18px 10px 10px;padding:18px 15px}.panel h2{font-size:21px}
+}
+@media (max-width:380px){:root{--cw:46px}.opps{grid-template-columns:1fr 1fr}.actions .btn{font-size:10px;padding-inline:3px}}
+
 
 /* online additions */
 input[type=text]{font:500 16px var(--body);color:var(--text);background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:10px;padding:11px 13px;width:100%;min-width:0}
@@ -203,10 +224,10 @@ html{background:#0c2a30}body{margin:0;min-height:100vh}
       <p class="sub">Start a table, send your friends the code, and play 13-card rummy together. Everyone opens this same page.</p>
       <label class="fl" for="nick">Your name at the table</label>
       <input id="nick" type="text" maxlength="16" autocomplete="off" placeholder="e.g. Asha">
-      <label class="fl" for="rummyMode">Game mode</label>
+      <label class="fl" for="rummyMode">Rummy mode</label>
       <select id="rummyMode" style="width:100%;margin-bottom:12px">
-        <option value="classic">Classic · Joker visible immediately</option>
-        <option value="hidden">Hidden Joker · unlock after a pure sequence</option>
+        <option value="classic">Classic · Joker visible from the deal</option>
+        <option value="hidden">Sequence Unlock · Joker hidden until you can form a pure sequence</option>
       </select>
       <div class="row">
         <button class="btn primary" type="button" data-act="create" id="bCreate" disabled>Start a new table</button>
@@ -271,7 +292,9 @@ html{background:#0c2a30}body{margin:0;min-height:100vh}
   <div class="panel" role="dialog" aria-label="Rules">
     <h2>How this table plays</h2>
     <p>Two to six players. Each gets 13 cards. Two players use one 52-card deck, three or more use two decks. Every deck adds 2 printed jokers.</p>
-    <h3>Game modes</h3><ul><li><b>Classic:</b> the cut card and mirror jokers are visible immediately.</li><li><b>Hidden Joker:</b> the cut card is private and face-down for each player until that player's current hand can form a pure sequence. Once unlocked, it stays visible for that round.</li></ul><h3>Mirror jokers</h3>
+    <h3>Rummy modes</h3>
+    <ul><li><b>Classic:</b> the separated cut card and mirror jokers are visible from the deal.</li><li><b>Sequence Unlock:</b> each player sees the cut card face-down until their own hand can form a pure sequence of 3+ natural consecutive cards in one suit. Unlocking is individual and lasts for the rest of that round.</li></ul>
+    <h3>Mirror jokers</h3>
     <ul>
       <li>One card is cut from the stock and set aside face up. Its rank picks the jokers.</li>
       <li>The jokers are the cards of that rank in the <b>opposite colour</b>. Cut a 7♥ and every 7♠ and 7♣ is a joker. The cut card itself is out of play.</li>
@@ -523,25 +546,24 @@ function viewFor(pid){
   S.order.forEach(u=>{counts[u]=(S.hands[u]||[]).length;online[u]=u===S.host||!!conns[u];});
   const unlocked=S.mode!=='hidden'||!!S.jokerUnlocked?.[pid];
   return{code:S.code,host:S.host,status:S.status,mode:S.mode||'classic',round:S.round,order:S.order,names:S.names,out:S.out,scores:S.scores,turn:S.turn,phase:S.phase,cut:unlocked?S.cut:null,jokerLocked:!unlocked,
-    stockN:S.stock.length,discard:S.discard,declarer:S.declarer,lastResult:S.lastResult,event:unlocked?S.event:(S.mode==='hidden'?'The cut card is hidden. Make a pure sequence to reveal your mirror joker.':S.event),counts,online,hand:S.hands[pid]||[]};
+    stockN:S.stock.length,discard:S.discard,declarer:S.declarer,lastResult:S.lastResult,event:S.event,counts,online,hand:S.hands[pid]||[]};
 }
-function hasPureSequence(ids){
+function handHasNaturalPure(ids){
   const cards=(ids||[]).map(C).filter(c=>!c.joker);
   for(const suit of SUITS){
     const ranks=new Set(cards.filter(c=>c.suit===suit).map(c=>c.rank));
-    const vals=[...ranks]; if(ranks.has(1))vals.push(14);
-    vals.sort((a,b)=>a-b); let run=1;
-    for(let i=1;i<vals.length;i++){run=vals[i]===vals[i-1]+1?run+1:1;if(run>=3)return true}
+    const vals=[...ranks];if(ranks.has(1))vals.push(14);vals.sort((a,b)=>a-b);
+    let run=1;for(let i=1;i<vals.length;i++){run=vals[i]===vals[i-1]+1?run+1:1;if(run>=3)return true}
   }
   return false;
 }
-function refreshJokerUnlocks(){
+function updateJokerUnlocks(){
   if(!S||S.mode!=='hidden')return;
   S.jokerUnlocked=S.jokerUnlocked||{};
-  S.order.forEach(u=>{if(!S.jokerUnlocked[u]&&hasPureSequence(S.hands[u]))S.jokerUnlocked[u]=true});
+  S.order.forEach(u=>{if(!S.jokerUnlocked[u]&&handHasNaturalPure(S.hands[u]))S.jokerUnlocked[u]=true});
 }
 function pushAll(){
-  refreshJokerUnlocks();
+  updateJokerUnlocks();
   store.set('mjr-host',JSON.stringify(S));
   for(const u of S.order){
     if(u===S.host)onState(viewFor(u));
@@ -870,7 +892,7 @@ function face(c,o={}){
 function renderLobby(){
   if(!g)return;
   $('#tot').textContent='Table '+g.code;
-  $('#lobbyCode').textContent=g.code; $('#lobbyMsg').textContent=(g.mode==='hidden'?'Hidden Joker · each player unlocks the cut card after forming a pure sequence.':'Classic · Joker visible from the deal.');
+  $('#lobbyCode').textContent=g.code; $('#lobbyMsg').textContent=(g.mode==='hidden'?'Sequence Unlock · Joker is private until each player can form a pure sequence.':'Classic · Joker visible from the deal.');
   $('#plist').innerHTML=g.order.map(u=>`<div class="pl"><span>${esc(nm(u))}${u===g.host?'<span class="tag">host</span>':''}${u===me?' <span class="odet">(you)</span>':''}</span><span class="odet">${g.online&&g.online[u]===false?'offline':''}</span></div>`).join('');
   const host=g.host===me;
   $('#startRow').innerHTML=host
@@ -899,7 +921,7 @@ function render(){
     ?`<button class="pilebtn${canDraw?' live':''}" type="button" data-act="draw-discard" ${canDraw?'':'disabled'} aria-label="Take ${cardLabel(C(topId))} from the discard pile">${face(C(topId),{tag:'div'})}</button><div class="count">${g.discard.length} ${g.discard.length===1?'card':'cards'}</div>`
     :'<div class="slot"></div>';
   if(g.jokerLocked){
-    $('#mirror').innerHTML='<div class="mcol" style="--cw:56px"><span class="lbl">Cut card</span><div class="card back"></div></div><div class="mnote"><b>Joker locked</b><br>Form a pure sequence of 3+ natural consecutive cards in one suit to reveal it.</div>';
+    $('#mirror').innerHTML='<div class="mcol" style="--cw:56px"><span class="lbl">Cut card</span><div class="card back"></div></div><div class="mnote"><b>Joker hidden</b><br>Your hand must be able to form a pure sequence of 3+ natural consecutive cards in one suit. Once unlocked, it stays visible this round.</div>';
   }else{
     const cut=C(g.cut),csuits=colorOf(cut.suit)==='red'?['S','C']:['H','D'];
     $('#mirror').innerHTML=`
